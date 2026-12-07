@@ -770,6 +770,15 @@ a.dash-tile:hover { border-color: var(--accent); }
 a.dash-tile:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 .dash-tile.is-open { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, white); }
 .dash-tiles-hint { margin: 0 0 14px; font-size: 0.88rem; }
+.dash-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 10px 0 0; }
+.dash-range label { display: grid; gap: 4px; font-size: 0.88rem; color: var(--muted, inherit); }
+.dash-range input[type="date"] {
+  font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); color: var(--text);
+}
+.dash-range-summary { margin: 14px 0 6px; }
+.dash-range-list { margin: 6px 0; }
+.dash-range-list summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .dash-view { margin-top: 8px; border-top: 0; padding-top: 0; }
 .dash-view-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .dash-view-head h2 { margin: 12px 0 8px; }

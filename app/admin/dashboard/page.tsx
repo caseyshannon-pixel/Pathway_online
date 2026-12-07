@@ -7,6 +7,7 @@ import { getHidden } from "@/lib/hidden";
 import { FAILURE_LABELS, getFailures } from "@/lib/loginFailures";
 import { getSessionProblems } from "@/lib/sessionProblems";
 import { buildStats } from "@/lib/dashboard";
+import { easternDay, inRange, parseRange, presets, prettyDay } from "@/lib/dateRange";
 import TopBar from "@/components/TopBar";
 import PersonAvatar from "@/components/PersonAvatar";
 
@@ -40,7 +41,7 @@ function PersonRow({ c, detail, back, isHidden }: { c: CardInfo; detail: string;
 export default async function Dashboard({
   searchParams,
 }: {
-  searchParams: Promise<{ days?: string; session?: string; wf?: string; admins?: string; staff?: string; hidden?: string; just?: string; view?: string }>;
+  searchParams: Promise<{ days?: string; session?: string; wf?: string; admins?: string; staff?: string; hidden?: string; just?: string; view?: string; from?: string; to?: string }>;
 }) {
   const session = await getSession();
   if (!(await isAdmin(session))) notFound();
@@ -93,11 +94,15 @@ export default async function Dashboard({
   const hiddenPeople = showHidden
     ? 0
     : snapshot.cards.filter((c) => hiddenIds.has(c.personId) && !adminIds.has(c.personId) && !staffIds.has(c.personId)).length;
+  // Picked date range (?from=&to=), kept when other links on the page are clicked.
+  const range = parseRange(params.from, params.to);
+  const rangeQuery = range ? `&from=${range.from}&to=${range.to}` : "";
   const toggleHref = (admins: boolean, staff: boolean, hidden: boolean) =>
-    `/admin/dashboard?days=${days}${wf ? `&wf=${wf}` : ""}${admins ? "&admins=1" : ""}${staff ? "&staff=1" : ""}${hidden ? "&hidden=1" : ""}`;
+    `/admin/dashboard?days=${days}${wf ? `&wf=${wf}` : ""}${admins ? "&admins=1" : ""}${staff ? "&staff=1" : ""}${hidden ? "&hidden=1" : ""}${rangeQuery}`;
   const exportQuery = [showAdmins && "admins=1", showStaff && "staff=1", showHidden && "hidden=1"].filter(Boolean).join("&");
   const cards = wf ? visible.filter((c) => c.workflowId === wf) : visible;
-  const adminQuery = (showAdmins ? "&admins=1" : "") + (showStaff ? "&staff=1" : "") + (showHidden ? "&hidden=1" : "");
+  const adminQuery =
+    (showAdmins ? "&admins=1" : "") + (showStaff ? "&staff=1" : "") + (showHidden ? "&hidden=1" : "") + rangeQuery;
   const weekAgo = Date.now() - 7 * DAY_MS;
   const failures = (await getFailures()).filter((f) => Date.parse(f.at) > weekAgo).reverse();
   const failureCounts = new Map<string, number>();
@@ -166,6 +171,23 @@ export default async function Dashboard({
     stalled: `Stalled ${days}+ days`,
   };
   const tileHref = (v: View) => `/admin/dashboard?view=${v}&days=${days}${wfQuery}#people`;
+  // "By date range": who started, and who completed, between two days (this month until one is picked).
+  const rangePresets = presets();
+  const shownRange = range ?? { from: rangePresets[0].from, to: rangePresets[0].to };
+  const isDone = (c: CardInfo) => c.completed >= total;
+  const startedInRange = cards
+    .filter((c) => inRange(c.createdAt, shownRange))
+    .sort((a, b) => byTime(a, b, "createdAt", 1));
+  const completedInRange = cards
+    .filter((c) => isDone(c) && inRange(c.movedAt || c.createdAt, shownRange))
+    .sort((a, b) => byTime(a, b, "movedAt", 1));
+  const startedAndDone = startedInRange.filter(isDone).length;
+  const RANGE_LIMIT = 200;
+  const keepParams = { days: String(days), wf, admins: showAdmins ? "1" : "", staff: showStaff ? "1" : "", hidden: showHidden ? "1" : "" };
+  const rangeHref = (from: string, to: string) =>
+    `/admin/dashboard?days=${days}${wf ? `&wf=${wf}` : ""}${showAdmins ? "&admins=1" : ""}${showStaff ? "&staff=1" : ""}${showHidden ? "&hidden=1" : ""}&from=${from}&to=${to}#range`;
+  const rangeExport = `/api/admin/export?from=${shownRange.from}&to=${shownRange.to}${wf ? `&wf=${wf}` : ""}${exportQuery ? `&${exportQuery}` : ""}`;
+  const campusName = (c: CardInfo) => campusLabel.get(c.workflowId) ?? "workflow";
   const maxWeek = Math.max(1, ...stats.weeks.map((w) => Math.max(w.joined, w.moved)));
 
   return (
@@ -266,6 +288,78 @@ export default async function Dashboard({
                 <p className="muted">Showing the first {VIEW_LIMIT}. Download the spreadsheet for everyone.</p>
               )}
             </section>
+          )}
+
+          <h2 id="range">By date range</h2>
+          <p className="muted">
+            Who started and who completed Pathway between two dates
+            {wf ? ` at ${campusLabel.get(wf)}` : ""}. Dates are Eastern time and include both days.
+          </p>
+          <form className="dash-range" method="get" action="/admin/dashboard#range">
+            {Object.entries(keepParams).map(([k, v]) => v && <input key={k} type="hidden" name={k} value={v} />)}
+            <label>
+              From <input type="date" name="from" defaultValue={shownRange.from} required />
+            </label>
+            <label>
+              To <input type="date" name="to" defaultValue={shownRange.to} required />
+            </label>
+            <button type="submit" className="btn btn-dark">Show</button>
+          </form>
+          <nav className="dash-filter" aria-label="Quick date ranges">
+            {rangePresets.map((p) => (
+              <a
+                key={p.label}
+                href={rangeHref(p.from, p.to)}
+                className={p.from === shownRange.from && p.to === shownRange.to ? "is-current" : undefined}
+              >
+                {p.label}
+              </a>
+            ))}
+          </nav>
+          <p className="dash-range-summary">
+            <strong>{prettyDay(shownRange.from)}</strong> to <strong>{prettyDay(shownRange.to)}</strong>:{" "}
+            <strong>{startedInRange.length}</strong> started, <strong>{completedInRange.length}</strong> completed
+            {startedInRange.length > 0 && ` (${startedAndDone} of those who started in this range have finished)`}.{" "}
+            <a href={rangeExport}>Download this range</a>
+          </p>
+          <details className="dash-range-list">
+            <summary>Started ({startedInRange.length})</summary>
+            {startedInRange.length === 0 ? (
+              <p className="muted">No one started in this range.</p>
+            ) : (
+              <ul className="chapters">
+                {startedInRange.slice(0, RANGE_LIMIT).map((c) => (
+                  <PersonRow
+                    back={back}
+                    isHidden={hiddenIds.has(c.personId)}
+                    key={c.cardId}
+                    c={c}
+                    detail={`Joined ${prettyDay(easternDay(c.createdAt))} · ${isDone(c) ? "Finished" : `On session ${c.completed + 1}`} · ${campusName(c)}`}
+                  />
+                ))}
+              </ul>
+            )}
+          </details>
+          <details className="dash-range-list">
+            <summary>Completed ({completedInRange.length})</summary>
+            {completedInRange.length === 0 ? (
+              <p className="muted">No one completed Pathway in this range.</p>
+            ) : (
+              <ul className="chapters">
+                {completedInRange.slice(0, RANGE_LIMIT).map((c) => (
+                  <PersonRow
+                    back={back}
+                    isHidden={hiddenIds.has(c.personId)}
+                    key={c.cardId}
+                    c={c}
+                    detail={`Finished ${prettyDay(easternDay(c.movedAt || c.createdAt))} · joined ${prettyDay(easternDay(c.createdAt))} · ${campusName(c)}`}
+                  />
+                ))}
+              </ul>
+            )}
+          </details>
+          {(startedInRange.length > RANGE_LIMIT || completedInRange.length > RANGE_LIMIT) && (
+            <p className="muted">Lists show the first {RANGE_LIMIT}. Download this range for everyone.</p>
           )}
 
           <h2>Sessions</h2>
