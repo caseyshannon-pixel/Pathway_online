@@ -5,6 +5,7 @@ import { getStaff } from "@/lib/staff";
 import { getHidden } from "@/lib/hidden";
 import { rateLimit, tooMany } from "@/lib/security";
 import { getWorkflowSnapshot } from "@/lib/pcoWorkflow";
+import { easternDay, inRange, parseRange } from "@/lib/dateRange";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,17 @@ export async function GET(req: NextRequest) {
     const staffIds = new Set((await getStaff()).map((s) => s.id));
     const includeHidden = req.nextUrl.searchParams.get("hidden") === "1";
     const hiddenIds = new Set((await getHidden({ fresh: true }).catch(() => getHidden())).map((h) => h.id));
+    // Optional date range (?from=&to=): only people who started or completed in it.
+    const q = req.nextUrl.searchParams;
+    const range = parseRange(q.get("from") ?? undefined, q.get("to") ?? undefined);
+    const wf = workflows.some((w) => w.id === q.get("wf")) ? q.get("wf") : null;
+    const done = (c: (typeof cards)[number]) => c.completed >= total;
+    const finishedOn = (c: (typeof cards)[number]) => (done(c) ? c.movedAt || c.createdAt : "");
     const people = cards.filter(
+      (c) =>
+        (!wf || c.workflowId === wf) &&
+        (!range || inRange(c.createdAt, range) || (done(c) && inRange(finishedOn(c), range))),
+    ).filter(
       (c) =>
         !(
           (!includeAdmins && adminIds.has(c.personId)) ||
@@ -40,7 +51,8 @@ export async function GET(req: NextRequest) {
           (!includeHidden && hiddenIds.has(c.personId))
         ),
     );
-    const rows = [["Name", "Person ID", "Campus workflow", "Sessions finished", "Status", "Joined", "Last moved"]];
+    const rows = [["Name", "Person ID", "Campus workflow", "Sessions finished", "Status", "Joined", "Last moved", "Completed on"]];
+    if (range) rows[0].push("Started in range", "Completed in range");
     for (const c of people) {
       rows.push([
         c.name,
@@ -50,13 +62,20 @@ export async function GET(req: NextRequest) {
         c.completed >= total ? "Completed" : "In progress",
         day(c.createdAt),
         day(c.movedAt),
+        easternDay(finishedOn(c)),
       ]);
+      if (range) {
+        rows[rows.length - 1].push(
+          inRange(c.createdAt, range) ? "Yes" : "No",
+          done(c) && inRange(finishedOn(c), range) ? "Yes" : "No",
+        );
+      }
     }
     const csv = rows.map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
     return new NextResponse(csv, {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="pathway-progress-${new Date().toISOString().slice(0, 10)}.csv"`,
+        "Content-Disposition": `attachment; filename="${range ? `pathway-${range.from}-to-${range.to}` : `pathway-progress-${new Date().toISOString().slice(0, 10)}`}.csv"`,
         "Cache-Control": "no-store",
       },
     });
